@@ -405,7 +405,7 @@ function initUI() {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'cancel-btn';
-    b.textContent = '\u{21A9}\u{FE0F}'; /* leftwards arrow with hook */
+    b.textContent = '\u{2715}'; /* multiplication X, as on the un-dip badge */
     b.setAttribute('aria-label', 'Put this piece back and return the items');
     b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); });
     b.addEventListener('pointerup', (e) => { e.stopPropagation(); cancelSlotTransforms(i); });
@@ -463,7 +463,7 @@ function initUI() {
     tray[i] = res.piece;
     logAction('cancel s' + i + ' #' + piece.shapeId + '->' + res.piece.shapeId);
     sound.rotate();
-    showToast('item-toast', '\u{21A9}\u{FE0F} Back where it started!');
+    showToast('item-toast', '\u{2715} Back where it started!');
     announceRefunds(res.refunded);
     renderTray();
     updateItemsBar();

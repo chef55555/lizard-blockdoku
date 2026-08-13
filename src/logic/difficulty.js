@@ -37,7 +37,8 @@ const DIFFICULTY = {
 /* Display name and glyph per tier. The ids are what saves and the leaderboard
    store; these are only what the pickers and the difficulty pill show. */
 const DIFFICULTY_LABELS = {
-  easy: { name: 'Easy', glyph: '\u{1F331}' },   /* seedling */
+  /* No pacifier exists in Unicode; the baby bottle is the nearest glyph. */
+  easy: { name: 'Easy', glyph: '\u{1F37C}' },   /* baby bottle */
   normal: { name: 'Normal', glyph: '\u{1F338}' }, /* blossom */
   hard: { name: 'Hard', glyph: '\u{1F336}\u{FE0F}' }, /* hot pepper */
 };

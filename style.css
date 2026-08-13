@@ -1289,6 +1289,12 @@ header { text-align: center; height: 56px; flex: none; position: relative; width
    buttons carry a small preview glyph before the label, so keep them from
    wrapping and give the emoji a hair of breathing room. */
 #iconSetSeg button { white-space: nowrap; }
+/* The difficulty strip carries a level glyph before each label too, and it is
+   three across: glyph + label + label + label does not fit beside the row's
+   own caption, so this row wraps and gives the strip the full card width. */
+#difficultySeg button { white-space: nowrap; }
+.set-row.stack { flex-wrap: wrap; }
+.set-row.stack .seg { flex: 1 0 100%; justify-content: center; }
 
 #nickInput,
 #nickPromptInput {
