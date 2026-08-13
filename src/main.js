@@ -13,14 +13,14 @@ const {
   placePiece, scanUnits, unionCells, clearScore, streakBonus,
   iconBonuses, matchingSetBonuses, ITEM_CAPS,
   SCORE_LOG_MAX, STREAK_LOG_MAX, computeEarned, grantItems, ROTATION_MAP,
-  FLIP_MAP, applyRotation, applyFlip, applyReroll, applyUndip, freezeOutcome, boardToLogString,
+  FLIP_MAP, applyRotation, applyFlip, cancelTransforms, applyReroll, applyUndip, freezeOutcome, boardToLogString,
   makeScoreLogEntry, pushLog, takeSnapshot, genTray, isGameOver,
   rotationRescues, flipRescues, isGameOverWithRotate, isGameOverWithItems, defaultMeta,
   encodeGame, sanitizeNickname, validateSave,
   SCENARIOS, buildScenario, SHAPE_CLASS_META,
   setShapeClassFilter, setIconFilter, setRerollForce1x1,
   JOURNAL_MAX, zeroInv, fillInv,
-  DIFFICULTY_IDS, setActiveDifficulty, currentDifficulty, setDifficultyWeights,
+  DIFFICULTY_IDS, DIFFICULTY_LABELS, setActiveDifficulty, currentDifficulty, setDifficultyWeights,
   difficultyWeightMul, mercyAttempts, starterCount, itemRateMul, rescuesEnabled,
 } = L;
 
@@ -89,7 +89,7 @@ function initUI() {
   let board = emptyBoard();
   let tray = [null, null, null];
   let score = 0;
-  let best = 0;
+  let best = 0;                   /* the record for the difficulty in play (meta.bests) */
   let inv = zeroInv();
   let progress = { pts: 0, flipPts: 0, combos: 0, fcombos: 0 };
   let frozen = new Uint8Array(CELL_COUNT);
@@ -123,6 +123,8 @@ function initUI() {
   const scoreVal = $('scoreVal');
   const bestVal = $('bestVal');
   const streakPill = $('streakPill');
+  const diffPillEl = $('diffPill');
+  const diffPickerEl = $('diffPicker');
   const splashEl = $('splash');
   const gameOverEl = $('gameOver');
   const confirmEl = $('confirmRestart');
@@ -352,6 +354,11 @@ function initUI() {
         const rescue = plainStuck && flipRescues(board, piece, inv.flip);
         slot.appendChild(buildXformBtn(i, 'flip', piece.flipFree, rescue));
       }
+      /* Any open transform session gets an escape hatch back to the start.
+         Hidden in the tutorial, which drives its own crafted rotate flow. */
+      if (piece.xformOrig !== undefined && (piece.rotFree || piece.flipFree) && !tutorial) {
+        slot.appendChild(buildCancelBtn(i));
+      }
       if (!fits[i]) slot.classList.add('dead');
     });
   }
@@ -359,8 +366,8 @@ function initUI() {
   /* The two transform items share one per-slot button and tap flow; they
      differ only in glyph, animation, and which session they drive. */
   const XFORM = {
-    rotate: { btnClass: 'rot-btn', glyph: '⟳', anim: 'spin', invKey: 'rotate', apply: applyRotation, countKey: 'rotateCount', label: 'Rotate' },
-    flip: { btnClass: 'flip-btn', glyph: '⇄', anim: 'mirror', invKey: 'flip', apply: applyFlip, countKey: 'flipCount', label: 'Flip' },
+    rotate: { btnClass: 'rot-btn', glyph: '⟳', anim: 'spin', apply: applyRotation, label: 'Rotate' },
+    flip: { btnClass: 'flip-btn', glyph: '⇄', anim: 'mirror', apply: applyFlip, label: 'Flip' },
   };
 
   /* Per-slot transform button. Its pointerdown never reaches the slot, so
@@ -391,15 +398,37 @@ function initUI() {
     return b;
   }
 
+  /* Per-slot cancel badge on a piece with an open session: back to the start,
+     items returned. Like the transform buttons, its pointerdown never reaches
+     the slot, so tapping it can never begin a drag. */
+  function buildCancelBtn(i) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'cancel-btn';
+    b.textContent = '\u{21A9}\u{FE0F}'; /* leftwards arrow with hook */
+    b.setAttribute('aria-label', 'Put this piece back and return the items');
+    b.addEventListener('pointerdown', (e) => { e.stopPropagation(); e.preventDefault(); });
+    b.addEventListener('pointerup', (e) => { e.stopPropagation(); cancelSlotTransforms(i); });
+    return b;
+  }
+
+  /* Which items a cancel handed back, one toast each (a piece that was both
+     spun and mirrored returns both). */
+  function announceRefunds(refunded) {
+    if (refunded.rotate) showToast('item-toast', '\u{1F504} Rotate returned!');
+    if (refunded.flip) showToast('item-toast', '\u{2194}\u{FE0F} Flip returned!');
+  }
+
   /* One item buys unlimited transforms of that piece until it is placed;
-     taking it all the way back to the start cancels the session and refunds
-     the item. The flags ride on the piece, so they survive saves and undo. */
+     taking it all the way back to the start closes every open session on it
+     and refunds them. The flags ride on the piece, so they survive saves and
+     undo. */
   function transformSlot(i, kind) {
     if (state !== 'IDLE') return;
     const cfg = XFORM[kind];
     const piece = tray[i];
     if (!piece) return;
-    const res = cfg.apply(piece, inv[cfg.invKey]);
+    const res = cfg.apply(piece, inv);
     if (!res) return;
     sound.rotate();
     if (res.kind === 'symmetric') {
@@ -408,16 +437,38 @@ function initUI() {
       if (el && !reducedMotion) { el.classList.remove(cfg.anim); void el.offsetWidth; el.classList.add(cfg.anim); }
       return;
     }
-    inv[cfg.invKey] = res[cfg.countKey];
+    inv = res.inv;
     tray[i] = res.piece;
     logAction(kind + ' s' + i + ' #' + piece.shapeId + '->' + res.piece.shapeId + ' ' + res.kind);
     if (res.kind === 'canceled') {
-      showToast('item-toast', cfg.glyph + ' Back where it started' + (res.refunded ? ', ' + cfg.label + ' returned!' : '!'));
+      showToast('item-toast', cfg.glyph + ' Back where it started!');
+      announceRefunds(res.refunded);
     }
     renderTray();
     updateItemsBar();
     const el = slotEls[i].querySelector('.piece');
     if (el && !reducedMotion) el.classList.add(cfg.anim);
+    persist();
+  }
+
+  /* The cancel badge: undo every transform on the piece at once. Walking a
+     spun AND mirrored piece back by hand can take a long string of taps, and
+     before v2.7 it could not be walked back at all. */
+  function cancelSlotTransforms(i) {
+    if (state !== 'IDLE' || tutorial) return;
+    const piece = tray[i];
+    const res = cancelTransforms(piece, inv);
+    if (!res) return;
+    inv = res.inv;
+    tray[i] = res.piece;
+    logAction('cancel s' + i + ' #' + piece.shapeId + '->' + res.piece.shapeId);
+    sound.rotate();
+    showToast('item-toast', '\u{21A9}\u{FE0F} Back where it started!');
+    announceRefunds(res.refunded);
+    renderTray();
+    updateItemsBar();
+    const el = slotEls[i].querySelector('.piece');
+    if (el && !reducedMotion) el.classList.add('spin');
     persist();
   }
 
@@ -549,16 +600,26 @@ function initUI() {
     if (e.isPrimary === false) return;
     const slot = slotEls.indexOf(e.currentTarget);
     if (slot === -1) return;
-    const piece = tray[slot];
-    if (!piece) return;
+    if (!tray[slot]) return;
     e.preventDefault();
     sound.unlock();
-    if (freezeArming) { dipPiece(slot); return; }
+    /* Freeze armed: the dip lands on touch-down and the SAME gesture carries
+       on, so dragging a piece ices it and takes it to the board in one move.
+       A plain tap still just ices it (the drag ends as a snap-back). The
+       tutorial keeps the tap-only flow: its freeze step advances on the dip
+       and scripts the drag that follows. */
+    if (freezeArming) {
+      const dipped = dipPiece(slot);
+      if (!dipped || tutorial) return;
+    }
     if (rerollArming) { doReroll(slot); return; }
     if (tutorial) {
       const gate = TUT[tutorial.step].allowPickup;
       if (gate && !gate(slot)) return;
     }
+    /* Read the piece AFTER a dip: it is a fresh object now, and the ghost
+       has to fly with the ice on it. */
+    const piece = tray[slot];
     sound.pickup();
 
     drag.active = true;
@@ -1776,12 +1837,14 @@ function initUI() {
     if (tray.some((p) => p && p.frozen)) { showToast('item-toast', '❄️ A piece is already dipped'); return; }
     setRerollArming(false);
     setArming(true);
-    showToast('item-toast', '❄️ Tap a tray piece to dip it in ice');
+    showToast('item-toast', '❄️ Tap a tray piece to dip it in ice, or just drag it');
   });
 
+  /* Returns whether the piece was actually iced, so the pointer handler knows
+     if the gesture may continue into a drag of the now-dipped piece. */
   function dipPiece(slot) {
     setArming(false);
-    if (state !== 'IDLE' || inv.freeze <= 0 || !tray[slot]) return;
+    if (state !== 'IDLE' || inv.freeze <= 0 || !tray[slot]) return false;
     inv.freeze--;
     tray[slot] = { ...tray[slot], frozen: true };
     logAction('dip s' + slot + ' #' + tray[slot].shapeId);
@@ -1790,6 +1853,7 @@ function initUI() {
     updateItemsBar();
     persist();
     if (tutorial) tutAdvance();
+    return true;
   }
 
   /* Cancel a pending dip: return the Freeze and un-ice the still-unplaced piece
@@ -2524,12 +2588,19 @@ function initUI() {
 
   /* Difficulty is locked for the duration of a game: switching it starts a
      fresh game (confirmed first if progress would be lost). pendingDifficulty
-     rides through the shared #confirmRestart dialog. */
+     rides through the shared #confirmRestart dialog, and diffReturnTo is the
+     sheet that stepped aside for it (Settings or the pill's picker). */
   let pendingDifficulty = null;
+  let diffReturnTo = null;
   function applyDifficulty(id) {
+    /* Each tier keeps its own record: bank the outgoing one and load the
+       incoming one, so the crown always reads the board being played. */
+    meta.bests[meta.difficulty] = Math.max(meta.bests[meta.difficulty] || 0, best);
     setActiveDifficulty(id);
     setDifficultyWeights(difficultyWeightMul());
     meta.difficulty = id;
+    best = meta.bests[id] || 0;
+    syncDifficultyUI();
   }
   function gameInProgress() {
     return score > 0 || board.some((v) => v !== -1);
@@ -2543,16 +2614,18 @@ function initUI() {
   });
   $('confirmYes').addEventListener('click', () => {
     sound.tap();
-    if (pendingDifficulty) { applyDifficulty(pendingDifficulty); pendingDifficulty = null; persist(); }
+    if (pendingDifficulty) { applyDifficulty(pendingDifficulty); pendingDifficulty = null; diffReturnTo = null; persist(); }
     resetGame();
   });
   $('confirmNo').addEventListener('click', () => {
     sound.tap();
     confirmEl.hidden = true;
-    /* A cancelled difficulty change reverts the selection and returns to Settings. */
+    /* A cancelled difficulty change reverts the selection and reopens
+       whichever sheet the switch was started from. */
     if (pendingDifficulty) {
       pendingDifficulty = null;
-      settingsEl.hidden = false;
+      if (diffReturnTo) diffReturnTo.hidden = false;
+      diffReturnTo = null;
       syncSettingsUI();
     }
   });
@@ -2575,7 +2648,9 @@ function initUI() {
   const nickInput = $('nickInput');
   const themeButtons = Array.from(document.querySelectorAll('#themeSeg button'));
   const iconSetButtons = Array.from(document.querySelectorAll('#iconSetSeg button'));
-  const difficultyButtons = Array.from(document.querySelectorAll('#difficultySeg button'));
+  /* Both difficulty pickers at once: the Settings strip and the pill's sheet.
+     One list, so they can never drift apart. */
+  const difficultyButtons = Array.from(document.querySelectorAll('[data-difficulty-choice]'));
   const themeMedia = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
   /* Build/version line: composed once from the constants (never hardcoded)
@@ -2599,6 +2674,21 @@ function initUI() {
     else if (themeMedia.addListener) themeMedia.addListener(followSystem);
   }
 
+  /* The score-row pill plus every difficulty picker: one place, so the label
+     she taps and the level actually in play can never disagree. */
+  function syncDifficultyUI() {
+    const { name, glyph } = DIFFICULTY_LABELS[meta.difficulty] || DIFFICULTY_LABELS.easy;
+    diffPillEl.textContent = '';
+    const g = document.createElement('span');
+    g.className = 'diff-glyph';
+    g.textContent = glyph;
+    diffPillEl.append(g, document.createTextNode(' ' + name));
+    diffPillEl.setAttribute('aria-label', 'Difficulty: ' + name + '. Change it');
+    for (const b of difficultyButtons) {
+      b.setAttribute('aria-pressed', String(b.dataset.difficultyChoice === meta.difficulty));
+    }
+  }
+
   function syncSettingsUI() {
     volSlider.value = String(meta.volume);
     nickInput.value = meta.nickname;
@@ -2608,9 +2698,7 @@ function initUI() {
     for (const b of iconSetButtons) {
       b.setAttribute('aria-pressed', String(b.dataset.iconsetChoice === meta.iconSet));
     }
-    for (const b of difficultyButtons) {
-      b.setAttribute('aria-pressed', String(b.dataset.difficultyChoice === meta.difficulty));
-    }
+    syncDifficultyUI();
   }
 
   $('settingsBtn').addEventListener('click', () => {
@@ -2724,22 +2812,42 @@ function initUI() {
 
   /* Difficulty: locked per game. Mid-game (or with any placed piece) it needs
      a confirm because switching starts over; on a clean board it applies at
-     once and regenerates the tray under the new bias. */
-  difficultyButtons.forEach((b) => b.addEventListener('click', () => {
-    const id = b.dataset.difficultyChoice;
-    if (id === meta.difficulty) return;
-    sound.tap();
+     once and regenerates the tray under the new bias. The same handler serves
+     both pickers (Settings and the score-row pill); `from` is the sheet to
+     close, and to reopen if the confirm is declined. */
+  function chooseDifficulty(id, from) {
+    /* Re-picking the level already in play is a no-op; from the pill's sheet
+       it just closes (nothing left to say), Settings stays open as before. */
+    if (id === meta.difficulty) { if (from === diffPickerEl) from.hidden = true; return; }
     if (gameInProgress()) {
       pendingDifficulty = id;
-      settingsEl.hidden = true; /* let the confirm paint on top (it is earlier in the DOM) */
+      diffReturnTo = from;
+      if (from) from.hidden = true; /* let the confirm paint on top (it is earlier in the DOM) */
       confirmEl.hidden = false;
     } else {
       applyDifficulty(id);
       persist();
       syncSettingsUI();
       resetGame();
+      if (from === diffPickerEl) from.hidden = true; /* the pill's sheet has done its job */
     }
+  }
+
+  difficultyButtons.forEach((b) => b.addEventListener('click', () => {
+    sound.tap();
+    chooseDifficulty(b.dataset.difficultyChoice, b.closest('.overlay'));
   }));
+
+  /* The difficulty pill opens the picker, the way the crown opens the
+     leaderboard. */
+  diffPillEl.setAttribute('role', 'button');
+  diffPillEl.addEventListener('click', () => {
+    if (state !== 'IDLE' || tutorial) return;
+    sound.tap();
+    syncSettingsUI();
+    diffPickerEl.hidden = false;
+  });
+  $('diffPickerClose').addEventListener('click', () => { sound.tap(); diffPickerEl.hidden = true; });
 
   nickInput.addEventListener('change', () => {
     meta.nickname = sanitizeNickname(nickInput.value);
@@ -2771,7 +2879,10 @@ function initUI() {
   function persist() {
     try {
       if (tutorial) return; /* the tutorial never touches the real save */
-      meta.best = best;
+      /* best tracks the difficulty in play; bank it there, and keep the
+         lifetime best in step for older app versions reading this save. */
+      meta.bests[meta.difficulty] = Math.max(meta.bests[meta.difficulty] || 0, best);
+      meta.best = Math.max(...DIFFICULTY_IDS.map((id) => meta.bests[id] || 0));
       meta.muted = sound.isMuted();
       const over = state === 'GAME_OVER' || isGameOverWithItems(board, tray, inv.rotate, inv.reroll, inv.flip, rescuesEnabled());
       const game = over ? null : encodeGame({ board, tray, score, inv, progress, frozen, freezeHold, streak, scoreLog, streakLog });
@@ -2801,7 +2912,7 @@ function initUI() {
     const save = validateSave(raw);
     const { game, ...savedMeta } = save;
     meta = savedMeta;
-    best = save.best;
+    best = meta.bests[meta.difficulty] || 0;
     /* Apply difficulty before any tray is (re)generated below, so a fresh game
        uses the saved level's generation bias, mercy, and starter count. */
     setActiveDifficulty(meta.difficulty);
@@ -3080,4 +3191,5 @@ function initUI() {
   updateScoreDisplay(true);
   updateStreakPill(false);
   updateMuteBtn();
+  syncDifficultyUI();
 }

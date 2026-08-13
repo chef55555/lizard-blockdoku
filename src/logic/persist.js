@@ -4,7 +4,7 @@ import { CELL_COUNT, ICONS, iconSetIds } from './config.js';
 import { SHAPES, SHAPE_CLASSES } from './pieces.js';
 import { DIFFICULTY_IDS } from './difficulty.js';
 import { clearScore } from './scoring.js';
-import { ITEM_KEYS, ITEM_CAPS, zeroInv, ROTATION_MAP, FLIP_MAP, SCORE_LOG_MAX, STREAK_LOG_MAX } from './items.js';
+import { ITEM_KEYS, ITEM_CAPS, zeroInv, ROTATION_MAP, FLIP_MAP, xformOrbit, SCORE_LOG_MAX, STREAK_LOG_MAX } from './items.js';
 import { cloneScoreLog, cloneStreakLog } from './history.js';
 
 /* ---- Persistence (schema v2; v1 saves migrate) ---- */
@@ -14,7 +14,12 @@ const JOURNAL_MAX = 30;
 
 function defaultMeta() {
   return {
+    /* best is the lifetime record across every tier. It stays written (an
+       older cached app reads it, and it is what the game-over card compared
+       against before v2.7), but bests is what the crown shows: one record
+       per difficulty, since the tiers play nothing alike. */
     best: 0,
+    bests: Object.fromEntries(DIFFICULTY_IDS.map((id) => [id, 0])),
     muted: false,
     volume: 50,
     theme: 'auto',
@@ -51,9 +56,8 @@ function encodeGame(state) {
         icon: p.icon,
         ...(p.frozen ? { frozen: true } : {}),
         ...(p.rotFree ? { rotFree: true } : {}),
-        ...(p.rotFree && Number.isInteger(p.rotOrig) ? { rotOrig: p.rotOrig } : {}),
         ...(p.flipFree ? { flipFree: true } : {}),
-        ...(p.flipFree && Number.isInteger(p.flipOrig) ? { flipOrig: p.flipOrig } : {}),
+        ...((p.rotFree || p.flipFree) && Number.isInteger(p.xformOrig) ? { xformOrig: p.xformOrig } : {}),
       }
       : null)),
     score: state.score,
@@ -202,30 +206,12 @@ function validatePiece(p) {
   } else if (p.rotFree !== undefined && p.rotFree !== false) {
     throw new Error('bad rotFree flag');
   }
-  /* rotOrig is the pre-session orientation remembered for cancel. Accept it
-     only alongside a live rotFree session, only as a real integer in this
-     piece's rotation orbit, and only a DIFFERENT orientation than now.
-     rotOrig without an active session is silently dropped. */
-  if (p.rotOrig !== undefined && piece.rotFree) {
-    if (!Number.isInteger(p.rotOrig) || p.rotOrig < 0 || p.rotOrig >= SHAPES.length) throw new Error('bad rotOrig');
-    if (p.rotOrig === p.shapeId) throw new Error('rotOrig equals shapeId');
-    let x = ROTATION_MAP[p.shapeId];
-    let inOrbit = false;
-    for (let k = 0; k < 4 && x !== p.shapeId; k++) {
-      if (x === p.rotOrig) { inOrbit = true; break; }
-      x = ROTATION_MAP[x];
-    }
-    if (!inOrbit) throw new Error('rotOrig out of orbit');
-    piece.rotOrig = p.rotOrig;
-  }
   /* Flip session flags mirror the rotate pair. flipFree survives as long
      as the flip is usable ANYWHERE in the piece's spin orbit: a rotation
      legitimately parks an open flip session on a mirror-symmetric
      orientation (T4/T5/U5 orbits mix both kinds), and scrubbing there
      would delete a paid session on reload. Only a fully mirror-symmetric
-     orbit (lines, squares...) scrubs. flipOrig is accepted only alongside
-     a live session and only as the exact mirror of the current shape
-     (flip is period two, so the orbit is just that pair). */
+     orbit (lines, squares...) scrubs. */
   if (p.flipFree === true) {
     let usable = FLIP_MAP[p.shapeId] !== p.shapeId;
     for (let x = ROTATION_MAP[p.shapeId]; !usable && x !== p.shapeId; x = ROTATION_MAP[x]) {
@@ -235,10 +221,23 @@ function validatePiece(p) {
   } else if (p.flipFree !== undefined && p.flipFree !== false) {
     throw new Error('bad flipFree flag');
   }
-  if (p.flipOrig !== undefined && piece.flipFree) {
-    if (!Number.isInteger(p.flipOrig) || p.flipOrig < 0 || p.flipOrig >= SHAPES.length) throw new Error('bad flipOrig');
-    if (p.flipOrig !== FLIP_MAP[p.shapeId]) throw new Error('flipOrig is not the mirror');
-    piece.flipOrig = p.flipOrig;
+  /* xformOrig is the orientation the piece was found in, the anchor both
+     sessions cancel back to. Accept it only alongside a live session, only
+     as a real integer in this piece's transform orbit, and only a DIFFERENT
+     orientation than now (landing on the anchor always closes the sessions,
+     so a live session can never sit on it). An anchor with no session left
+     is silently dropped. v2.6 and older saves carry the retired per-session
+     anchors instead: whichever one is still live migrates in, so a game in
+     flight keeps its refund across the update. */
+  const anchor = p.xformOrig !== undefined ? p.xformOrig
+    : (p.rotOrig !== undefined && piece.rotFree) ? p.rotOrig
+      : (p.flipOrig !== undefined && piece.flipFree) ? p.flipOrig
+        : undefined;
+  if (anchor !== undefined && (piece.rotFree || piece.flipFree)) {
+    if (!Number.isInteger(anchor) || anchor < 0 || anchor >= SHAPES.length) throw new Error('bad xformOrig');
+    if (anchor === p.shapeId) throw new Error('xformOrig equals shapeId');
+    if (!xformOrbit(p.shapeId).has(anchor)) throw new Error('xformOrig out of orbit');
+    piece.xformOrig = anchor;
   }
   return piece;
 }
@@ -259,6 +258,18 @@ function validateSave(raw) {
   /* Missing (v1/pre-difficulty save) or bogus value migrates to Easy, so an
      in-progress game and its score belong to the Easy board. */
   out.difficulty = DIFFICULTY_IDS.includes(raw.difficulty) ? raw.difficulty : 'easy';
+  /* Per-difficulty records. A save written before v2.7 has none: its single
+     lifetime best was earned on the board it was last set to, so it seeds
+     that tier and the other two start empty. best is then re-derived as the
+     maximum, which also repairs a save whose best drifted below its tiers. */
+  const rawBests = (raw.bests && typeof raw.bests === 'object') ? raw.bests : null;
+  let sawBests = false;
+  for (const id of DIFFICULTY_IDS) {
+    const v = rawBests ? rawBests[id] : undefined;
+    if (typeof v === 'number' && isFinite(v) && v >= 0) { out.bests[id] = Math.floor(v); sawBests = true; }
+  }
+  if (!sawBests) out.bests[out.difficulty] = out.best;
+  out.best = Math.max(out.best, ...DIFFICULTY_IDS.map((id) => out.bests[id]));
   out.nickname = sanitizeNickname(raw.nickname);
   out.nickPrompted = raw.nickPrompted === true;
   out.seenTutorial = raw.seenTutorial === true;

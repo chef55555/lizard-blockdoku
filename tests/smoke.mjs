@@ -354,6 +354,48 @@ await page.tap('#settingsDone');
 await page.waitForTimeout(100);
 check('board glyph returns to the classic skin', (await boardGlyph()) === CLASSIC_ICON1, await boardGlyph());
 
+console.log('7c3. Difficulty: the score-row pill switches levels, each with its own crown');
+{
+  const board = new Array(81).fill(-1);
+  await injectSave({
+    v: 2, best: 640, difficulty: 'easy',
+    game: {
+      board, tray: [{ shapeId: 0, icon: 1 }, { shapeId: 1, icon: 2 }, { shapeId: 2, icon: 3 }],
+      score: 0, inv: { rotate: 0, undo: 0, freeze: 0 }, progress: { pts: 0, combos: 0 },
+    },
+  });
+}
+/* A pre-v2.7 save has no per-level records: its lifetime best seeds the level
+   it was played on, which is what the crown must show. */
+check('the crown shows the Easy record', (await page.locator('#bestVal').textContent()) === '640');
+check('the difficulty pill names the level in play', (await page.locator('#diffPill').textContent()).includes('Easy'));
+await page.tap('#diffPill');
+await page.waitForSelector('#diffPicker:not([hidden])');
+check('the pill opens the picker with the level pressed',
+  (await page.locator('#diffPickerSeg button[data-difficulty-choice="easy"]').getAttribute('aria-pressed')) === 'true');
+await page.tap('#diffPickerSeg button[data-difficulty-choice="hard"]');
+await page.waitForTimeout(300);
+check('switching from a clean board needs no confirm', (await page.locator('#confirmRestart:not([hidden])').count()) === 0);
+check('the picker closes on the switch', (await page.locator('#diffPicker:not([hidden])').count()) === 0);
+check('the pill follows the switch', (await page.locator('#diffPill').textContent()).includes('Hard'));
+check('Hard starts with its own empty record', (await page.locator('#bestVal').textContent()) === '0');
+check('the switch banked the Easy record per level',
+  (await page.evaluate(() => JSON.parse(localStorage.getItem('lizard-blockdoku-v1')).bests)).easy === 640);
+check('the Settings strip agrees with the pill', await page.evaluate(() =>
+  document.querySelector('#difficultySeg button[data-difficulty-choice="hard"]').getAttribute('aria-pressed')) === 'true');
+await page.reload();
+await page.waitForSelector('.cell');
+await dismissSplash();
+check('the level persists across reload', (await page.locator('#diffPill').textContent()).includes('Hard'));
+check('the Easy record is kept, not overwritten',
+  (await page.evaluate(() => JSON.parse(localStorage.getItem('lizard-blockdoku-v1')).bests)).easy === 640);
+// Back to Easy for the sections below (they inject their own saves anyway).
+await page.tap('#diffPill');
+await page.waitForSelector('#diffPicker:not([hidden])');
+await page.tap('#diffPickerSeg button[data-difficulty-choice="easy"]');
+await page.waitForTimeout(300);
+check('switching back restores the Easy crown', (await page.locator('#bestVal').textContent()) === '640');
+
 console.log('7d. Items: rotate charges, cancels with a refund, and spins full circle');
 // Slot 0 L4 (shape 16, period 4), slot 1 Line3-H (shape 5, period 2),
 // slot 2 Square (shape 13, symmetric). Two rotates held.
@@ -382,7 +424,7 @@ check('charged piece shows the free-spin style', (await page.locator('.slot').nt
 check('bar icon spins during a free session', (await page.locator('#itemRotate.spinning').count()) === 1);
 {
   const p = await savedPiece(1);
-  check('charge remembers the original orientation', p.rotFree === true && p.rotOrig === 5, JSON.stringify(p));
+  check('charge remembers the original orientation', p.rotFree === true && p.xformOrig === 5, JSON.stringify(p));
 }
 // Second tap on the period-2 piece spins back to the start: cancel + refund.
 await page.locator('.slot').nth(1).locator('.rot-btn').tap();
@@ -390,7 +432,7 @@ await page.waitForTimeout(300);
 check('cancel refunds the rotate back to 2', (await rotCnt()) === '2');
 {
   const p = await savedPiece(1);
-  check('cancel strips the spin flags', p.shapeId === 5 && p.rotFree === undefined && p.rotOrig === undefined, JSON.stringify(p));
+  check('cancel strips the spin flags', p.shapeId === 5 && p.rotFree === undefined && p.xformOrig === undefined, JSON.stringify(p));
 }
 check('spinner stops after cancel', (await page.locator('#itemRotate.spinning').count()) === 0);
 {
@@ -413,6 +455,42 @@ check('a full orbit ends back at 2 rotates', (await rotCnt()) === '2');
 await page.locator('.slot').nth(0).locator('.rot-btn').tap();
 await page.waitForTimeout(250);
 check('re-charging after a full circle costs a rotate', (await rotCnt()) === '1');
+
+console.log('7d-2. Items: the cancel badge undoes a spin AND a mirror at once');
+{
+  const board = new Array(81).fill(-1);
+  await injectSave({
+    v: 2, best: 5,
+    game: {
+      board, tray: [{ shapeId: 16, icon: 2 }, { shapeId: 13, icon: 4 }, { shapeId: 13, icon: 1 }],
+      score: 0, inv: { rotate: 1, flip: 1, undo: 0, freeze: 0, reroll: 0 }, progress: { pts: 0, combos: 0 },
+    },
+  });
+}
+const flipCnt = () => page.locator('#itemFlip .cnt').textContent();
+const slot0 = () => page.locator('.slot').nth(0);
+check('a fresh piece shows no cancel badge', (await slot0().locator('.cancel-btn').count()) === 0);
+await slot0().locator('.rot-btn').tap();
+await page.waitForTimeout(250);
+await slot0().locator('.flip-btn').tap();
+await page.waitForTimeout(250);
+check('both items spent', (await rotCnt()) === '0' && (await flipCnt()) === '0');
+{
+  const p = await savedPiece(0);
+  check('both sessions share the original anchor',
+    p.rotFree === true && p.flipFree === true && p.xformOrig === 16, JSON.stringify(p));
+}
+check('a transformed piece shows the cancel badge', (await slot0().locator('.cancel-btn').count()) === 1);
+await slot0().locator('.cancel-btn').tap();
+await page.waitForTimeout(300);
+{
+  const p = await savedPiece(0);
+  check('cancel puts the piece back exactly as it was',
+    p.shapeId === 16 && p.rotFree === undefined && p.flipFree === undefined && p.xformOrig === undefined,
+    JSON.stringify(p));
+}
+check('cancel returns both items', (await rotCnt()) === '1' && (await flipCnt()) === '1');
+check('the badge goes away with the sessions', (await slot0().locator('.cancel-btn').count()) === 0);
 
 console.log('7e. Items: first-earn help card');
 // progress.pts 199: placing the single (+1 point) crosses 200 = 1 rotate.
@@ -518,6 +596,25 @@ await page.waitForTimeout(900);
 check('frozen row melted on the next turn', (await page.locator('.cell.frozen').count()) === 0);
 check('melt cleared the row', (await filledCount()) === 1);
 check('melt paid clear plus icon bonuses', (await score()) === 140, 'score=' + (await score()));
+
+console.log('7h-2. Freeze: an armed drag ices the piece in the same gesture');
+{
+  const board = new Array(81).fill(-1);
+  [1, 1, 1, 2, 2, 2, 3, 3].forEach((icon, c) => { board[c] = icon; });
+  await injectSave({
+    v: 2, best: 500,
+    game: {
+      board, tray: [{ shapeId: 0, icon: 4 }, { shapeId: 0, icon: 2 }, { shapeId: 1, icon: 3 }],
+      score: 100, inv: { rotate: 0, undo: 0, freeze: 1 }, progress: { pts: 0, combos: 0 },
+    },
+  });
+}
+await page.tap('#itemFreeze');
+await dragPiece(0, 0, 8); // no tap first: the drag itself dips it, then places it
+await page.waitForTimeout(500);
+check('dragging while armed consumed the Freeze', (await page.locator('#itemFreeze[disabled]').count()) === 1);
+check('the dragged piece froze the row instead of clearing it', (await page.locator('.cell.frozen').count()) === 9);
+check('the frozen turn paid placement only', (await score()) === 101, 'score=' + (await score()));
 
 console.log('7i. Freeze: merged combo, refund, game-over rescue');
 {

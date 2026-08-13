@@ -156,7 +156,11 @@ body {
            max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
 }
 
-header { text-align: center; height: 56px; flex: none; }
+/* position: relative anchors the crown chip in the corner; the full width
+   keeps that corner at the edge of the screen even when the header's own
+   text is hidden (#app centers its children, so a shrink-to-fit header would
+   drag the chip into the middle). */
+header { text-align: center; height: 56px; flex: none; position: relative; width: 100%; }
 
 #title {
   font-family: var(--font-display);
@@ -189,6 +193,9 @@ header { text-align: center; height: 56px; flex: none; }
   font-size: 12px;
   font-style: italic;
   color: var(--text-soft);
+  /* Leave the right end of this line to the crown chip, which is anchored
+     over it: the line re-centers in what is left instead of running under. */
+  padding-right: 60px;
 }
 
 .beta-tag {
@@ -231,12 +238,37 @@ header { text-align: center; height: 56px; flex: none; }
   text-align: center;
 }
 
-.best-pill { font-size: 16px; color: var(--text-soft); cursor: pointer; }
+/* The crown moved out of the score row in v2.7 (the difficulty pill took its
+   place) and now rides in the header's bottom-right corner: level with the
+   short dedication line rather than the full-width title, which it would
+   otherwise overlap on a narrow phone. Still tappable: it opens the
+   leaderboard. */
+.best-pill {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  padding: 4px 10px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--text-soft);
+  cursor: pointer;
+}
 .best-pill:active { transform: scale(0.95); }
 .best-pill .crown { font-family: var(--font-emoji); }
 
 .score-pill { cursor: pointer; }
 .score-pill:active { transform: scale(0.95); }
+
+/* Difficulty pill: opens the level picker, the way the crown opens the
+   leaderboard. Sized to sit level with the score and streak pills. */
+.diff-pill {
+  font-size: 15px;
+  color: var(--text-soft);
+  cursor: pointer;
+  padding: 6px 12px;
+}
+.diff-pill:active { transform: scale(0.95); }
+.diff-pill .diff-glyph { font-family: var(--font-emoji); }
 
 .streak-pill {
   min-width: 56px;
@@ -718,6 +750,27 @@ header { text-align: center; height: 56px; flex: none; }
   touch-action: none;
 }
 .undip-btn:active { transform: scale(0.9); }
+
+/* Per-slot cancel badge on a piece with an open rotate and/or flip session:
+   puts it back the way it was found and returns the items. Bottom-left, the
+   one free corner (rotate and flip own the top two, un-dip the other foot). */
+.cancel-btn {
+  position: absolute;
+  bottom: 2px;
+  left: 2px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--pill-border);
+  background: var(--pill-bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  z-index: 2;
+  touch-action: none;
+}
+.cancel-btn:active { transform: scale(0.9); }
 :root[data-theme="dark"] .undip-btn {
   border-color: #3F6E93;
   background: linear-gradient(180deg, #24405C, #1B3247);
@@ -1223,6 +1276,15 @@ header { text-align: center; height: 56px; flex: none; }
   cursor: pointer;
 }
 .seg button[aria-pressed="true"] { background: var(--btn-grad); color: #fff; }
+/* Stacked variant (the difficulty picker): full-width rows instead of a
+   cramped three-across strip, so each level is an easy thumb target. */
+.seg-col {
+  flex-direction: column;
+  border-radius: 18px;
+  width: 100%;
+  margin: 4px 0 2px;
+}
+.seg-col button { font-size: 15px; padding: 11px 12px; }
 /* Icon-set picker reuses the theme segmented-control (.seg) styles; its
    buttons carry a small preview glyph before the label, so keep them from
    wrapping and give the emoji a hair of breathing room. */
@@ -1552,8 +1614,18 @@ header { text-align: center; height: 56px; flex: none; }
 /* ---- Short viewports (landscape browser tab) ---- */
 
 @media (max-height: 520px) {
-  header { display: none; }
-  #scoreRow { margin: 0; }
+  /* The header collapses to nothing rather than vanishing outright: the crown
+     chip lives up here now, and it is the only place the record shows. With a
+     zero-height header the chip floats in the top-right corner, clear of the
+     narrow centered score row, and costs the board no height at all. */
+  header { height: 0; }
+  #title, #dedication { display: none; }
+  /* Nothing left to sit under, so the chip hangs from the top of the corner. */
+  .best-pill { bottom: auto; top: 0; }
+  /* The board shrinks in landscape, and a score row pinned to its width is
+     too narrow for the pills: they squeeze into each other. There is plenty
+     of screen sideways here, so let the row use it. */
+  #scoreRow { margin: 0; width: 100%; }
   /* Too tight for the items bar; the board's 24px minimum cell would
      otherwise push the tray off screen. Portrait has the full bar. */
   #itemsBar { display: none; }

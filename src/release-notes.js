@@ -3,6 +3,16 @@
 
 const RELEASE_NOTES = [
   {
+    version: 'v2.7',
+    date: '2026-08-12',
+    notes: [
+      'Your crown now tracks the level you are playing: Easy, Normal, and Hard each keep their own high score, so a new level starts you a fresh record instead of chasing an old one. The crown moved up to the top corner, and tapping it still opens the leaderboard.',
+      'Change difficulty from the main screen: the pill next to your score shows the level you are on, and tapping it opens the picker.',
+      'Changed your mind about a rotate or a flip? A transformed piece now shows a ↩️ to put it back exactly as it was and return every item you spent on it, even when you used both.',
+      'Freeze is quicker: with the Freeze armed you can drag a tray piece straight onto the board and it ices on the way. Tapping it first still works.',
+    ],
+  },
+  {
     version: 'v2.6',
     date: '2026-07-07',
     notes: [

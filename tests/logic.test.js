@@ -412,7 +412,7 @@ test('save v2 round-trip preserves everything', () => {
   G.placePiece(b, G.SHAPES[13], 3, 3, 2);
   const frozen = new Uint8Array(81);
   frozen[3 * 9 + 3] = 1;
-  const tray = [{ ...G.makePiece(rng), frozen: true }, { shapeId: 16, icon: 2, flipFree: true, flipOrig: G.FLIP_MAP[16] }, { shapeId: 1, icon: 3, rotFree: true, rotOrig: 2 }];
+  const tray = [{ ...G.makePiece(rng), frozen: true }, { shapeId: 16, icon: 2, flipFree: true, xformOrig: G.FLIP_MAP[16] }, { shapeId: 1, icon: 3, rotFree: true, xformOrig: 2 }];
   const scoreLog = [
     G.makeScoreLogEntry(1, 2, [{ icon: 3, count: 3, points: 10, perfect: false }], [], 0, 0, 30),
     G.makeScoreLogEntry(2, 4, [{ icon: 1, count: 4, points: 10, perfect: false }], [{ icon: 1, unitCount: 2, points: 50 }], 2, 10, 128,
@@ -591,32 +591,34 @@ test('validateSave: hostile v2 fields', () => {
   assert.strictEqual(badRotFree.game, null, 'non-boolean rotFree rejected');
 });
 
-test('validateSave: rotOrig acceptance, hostile values, and symmetric scrub', () => {
-  const empty = new Array(81).fill(-1);
-  const mk = (piece) => G.validateSave({
-    v: 2, best: 1,
-    game: { board: empty.slice(), tray: [piece, null, null], score: 5 },
-  });
+const mkSaveWithPiece = (piece) => G.validateSave({
+  v: 2, best: 1,
+  game: { board: new Array(81).fill(-1), tray: [piece, null, null], score: 5 },
+});
+
+test('validateSave: xformOrig acceptance, hostile values, and symmetric scrub', () => {
+  const mk = mkSaveWithPiece;
 
   /* Happy path: rotFree Line3-V (shape 6) that started as Line3-H (shape 5). */
-  const good = mk({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 });
-  assert.ok(good.game, 'valid rotOrig accepted');
-  assert.deepStrictEqual(good.game.tray[0], { shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 });
+  const good = mk({ shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 });
+  assert.ok(good.game, 'valid xformOrig accepted');
+  assert.deepStrictEqual(good.game.tray[0], { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 });
 
-  /* Non-integer rotOrig discards the game. */
-  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, rotOrig: '5' }).game, null, 'string rotOrig rejected');
-  /* Out-of-range rotOrig discards the game. */
-  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 99 }).game, null, 'out-of-range rotOrig rejected');
-  /* rotOrig equal to the current shape discards the game. */
-  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 6 }).game, null, 'self rotOrig rejected');
-  /* rotOrig outside this piece's rotation orbit discards the game (shape 6's
-     orbit is {5,6}; shape 0 is not in it). */
-  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 0 }).game, null, 'out-of-orbit rotOrig rejected');
+  /* Non-integer xformOrig discards the game. */
+  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, xformOrig: '5' }).game, null, 'string xformOrig rejected');
+  /* Out-of-range xformOrig discards the game. */
+  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, xformOrig: 99 }).game, null, 'out-of-range xformOrig rejected');
+  /* xformOrig equal to the current shape discards the game: landing on the
+     anchor always closes the session, so that pair cannot coexist. */
+  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, xformOrig: 6 }).game, null, 'self xformOrig rejected');
+  /* xformOrig outside this piece's transform orbit discards the game (shape
+     6's orbit is {5,6}; shape 0 is not in it). */
+  assert.strictEqual(mk({ shapeId: 6, icon: 3, rotFree: true, xformOrig: 0 }).game, null, 'out-of-orbit xformOrig rejected');
 
-  /* rotOrig without an active session is silently dropped, game survives. */
-  const noSession = mk({ shapeId: 6, icon: 3, rotOrig: 5 });
-  assert.ok(noSession.game, 'rotOrig without rotFree keeps the game');
-  assert.strictEqual(noSession.game.tray[0].rotOrig, undefined, 'orphan rotOrig dropped');
+  /* xformOrig without an active session is silently dropped, game survives. */
+  const noSession = mk({ shapeId: 6, icon: 3, xformOrig: 5 });
+  assert.ok(noSession.game, 'xformOrig without a session keeps the game');
+  assert.strictEqual(noSession.game.tray[0].xformOrig, undefined, 'orphan xformOrig dropped');
   assert.strictEqual(noSession.game.tray[0].rotFree, undefined);
 
   /* rotFree on a symmetric shape is silently scrubbed (live-save migration). */
@@ -624,6 +626,61 @@ test('validateSave: rotOrig acceptance, hostile values, and symmetric scrub', ()
   assert.ok(scrub.game, 'symmetric rotFree keeps the game');
   assert.strictEqual(scrub.game.tray[0].rotFree, undefined, 'rotFree scrubbed off a symmetric shape');
   assert.deepStrictEqual(scrub.game.tray[0], { shapeId: 13, icon: 2 });
+
+  /* An anchor reached by a mirror, not a spin, is in orbit too: shape 20 is
+     the mirror of L4 (16), and both live in the same dihedral orbit. */
+  const mirrored = mk({ shapeId: 20, icon: 1, rotFree: true, xformOrig: 16 });
+  assert.ok(mirrored.game, 'a mirror-side anchor is in orbit');
+  assert.strictEqual(mirrored.game.tray[0].xformOrig, 16);
+});
+
+test('validateSave: v2.6 rotOrig/flipOrig anchors migrate to xformOrig', () => {
+  const rot = mkSaveWithPiece({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 });
+  assert.deepStrictEqual(rot.game.tray[0], { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 },
+    'a live rotate anchor becomes the shared anchor');
+
+  const flip = mkSaveWithPiece({ shapeId: 20, icon: 3, flipFree: true, flipOrig: 16 });
+  assert.deepStrictEqual(flip.game.tray[0], { shapeId: 20, icon: 3, flipFree: true, xformOrig: 16 },
+    'a live flip anchor becomes the shared anchor');
+
+  /* Both sessions open, only the flip anchor survived the old model: it is
+     the one that migrates, so the piece can still be cancelled. */
+  const both = mkSaveWithPiece({ shapeId: 20, icon: 3, rotFree: true, flipFree: true, flipOrig: 16 });
+  assert.strictEqual(both.game.tray[0].xformOrig, 16);
+
+  /* A legacy anchor whose session is gone is dropped, not promoted. */
+  const dead = mkSaveWithPiece({ shapeId: 6, icon: 3, rotOrig: 5 });
+  assert.strictEqual(dead.game.tray[0].xformOrig, undefined);
+
+  /* Hostile legacy values are still rejected, now against the wider orbit. */
+  assert.strictEqual(mkSaveWithPiece({ shapeId: 6, icon: 3, rotFree: true, rotOrig: 0 }).game, null);
+});
+
+test('validateSave: per-difficulty bests, seeded from a pre-v2.7 save', () => {
+  /* No bests block: the single lifetime best belongs to the level the save
+     was set to, and the other tiers start empty. */
+  const legacy = G.validateSave({ v: 2, best: 500, difficulty: 'hard', game: null });
+  assert.deepStrictEqual(legacy.bests, { easy: 0, normal: 0, hard: 500 });
+  assert.strictEqual(legacy.best, 500, 'lifetime best kept');
+
+  const legacyEasy = G.validateSave({ v: 1, best: 42 });
+  assert.deepStrictEqual(legacyEasy.bests, { easy: 42, normal: 0, hard: 0 },
+    'a v1 save migrates to Easy, the level it was played on');
+
+  /* A v2.7 save keeps its own numbers, and best is re-derived as the max. */
+  const modern = G.validateSave({ v: 2, best: 10, bests: { easy: 300, normal: 120, hard: 0 }, game: null });
+  assert.deepStrictEqual(modern.bests, { easy: 300, normal: 120, hard: 0 });
+  assert.strictEqual(modern.best, 300, 'best repaired to the maximum');
+
+  /* Hostile members fall back to 0 without touching their siblings. */
+  const hostile = G.validateSave({ v: 2, bests: { easy: -5, normal: '900', hard: 7.9 }, game: null });
+  assert.deepStrictEqual(hostile.bests, { easy: 0, normal: 0, hard: 7 });
+  assert.deepStrictEqual(G.validateSave({ v: 2, bests: 'nope', game: null }).bests, { easy: 0, normal: 0, hard: 0 });
+
+  /* An all-zero bests block is a real v2.7 save, not a missing one: a stale
+     lifetime best must not be re-seeded into a tier. */
+  const cleared = G.validateSave({ v: 2, best: 99, bests: { easy: 0, normal: 0, hard: 0 }, game: null });
+  assert.deepStrictEqual(cleared.bests, { easy: 0, normal: 0, hard: 0 });
 });
 
 test('sanitizeNickname: strips markup, collapses whitespace, caps length', () => {
@@ -748,82 +805,165 @@ test('rotateShapeCells matches geometry', () => {
 
 /* ---- applyRotation: charge / free / cancel / symmetric / null ---- */
 
+/* The transform functions take and return the whole inventory (a cancel can
+   hand back both items at once); this keeps the tests reading in item counts. */
+const invOf = (over) => ({ ...G.zeroInv(), ...over });
+
 test('applyRotation: symmetric shape never charges and leaves the piece alone', () => {
   const piece = { shapeId: 13, icon: 2 }; /* square is a fixed point */
-  const res = G.applyRotation(piece, 3);
+  const res = G.applyRotation(piece, invOf({ rotate: 3 }));
   assert.strictEqual(res.kind, 'symmetric');
-  assert.strictEqual(res.rotateCount, 3, 'no item spent');
+  assert.strictEqual(res.inv.rotate, 3, 'no item spent');
   assert.strictEqual(res.piece, piece, 'piece unchanged');
 });
 
 test('applyRotation: first spin charges one and remembers the origin', () => {
   const piece = { shapeId: 5, icon: 3 }; /* Line3-H, ROTATION_MAP[5] = 6 */
-  const res = G.applyRotation(piece, 2);
+  const res = G.applyRotation(piece, invOf({ rotate: 2 }));
   assert.strictEqual(res.kind, 'charged');
-  assert.strictEqual(res.rotateCount, 1, 'one rotate spent');
-  assert.deepStrictEqual(res.piece, { shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 });
+  assert.strictEqual(res.inv.rotate, 1, 'one rotate spent');
+  assert.deepStrictEqual(res.piece, { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 });
 });
 
 test('applyRotation: charging preserves a dipped (frozen) flag', () => {
-  const res = G.applyRotation({ shapeId: 5, icon: 3, frozen: true }, 1);
+  const res = G.applyRotation({ shapeId: 5, icon: 3, frozen: true }, invOf({ rotate: 1 }));
   assert.strictEqual(res.kind, 'charged');
   assert.strictEqual(res.piece.frozen, true);
-  assert.strictEqual(res.piece.rotOrig, 5);
+  assert.strictEqual(res.piece.xformOrig, 5);
 });
 
 test('applyRotation: null when there is no session and no item', () => {
-  assert.strictEqual(G.applyRotation({ shapeId: 5, icon: 3 }, 0), null);
+  assert.strictEqual(G.applyRotation({ shapeId: 5, icon: 3 }, invOf({})), null);
 });
 
 test('applyRotation: mid-session spin is free and keeps the flags', () => {
   /* L4 orbit has period 4: a spin that is not back to the origin stays free. */
   const start = 16;
   const next = G.ROTATION_MAP[start];
-  const piece = { shapeId: next, icon: 1, rotFree: true, rotOrig: start };
-  const res = G.applyRotation(piece, 1);
+  const piece = { shapeId: next, icon: 1, rotFree: true, xformOrig: start };
+  const res = G.applyRotation(piece, invOf({ rotate: 1 }));
   assert.strictEqual(res.kind, 'free');
-  assert.strictEqual(res.rotateCount, 1, 'free spin costs nothing');
+  assert.strictEqual(res.inv.rotate, 1, 'free spin costs nothing');
   assert.strictEqual(res.piece.shapeId, G.ROTATION_MAP[next]);
   assert.strictEqual(res.piece.rotFree, true);
-  assert.strictEqual(res.piece.rotOrig, start, 'origin remembered across spins');
+  assert.strictEqual(res.piece.xformOrig, start, 'origin remembered across spins');
 });
 
 test('applyRotation: spinning back to the origin cancels and refunds', () => {
   /* Line3-H period 2: one spin then a spin back to shapeId 5 (the origin). */
-  const piece = { shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 };
-  const res = G.applyRotation(piece, 1);
+  const piece = { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 };
+  const res = G.applyRotation(piece, invOf({ rotate: 1 }));
   assert.strictEqual(res.kind, 'canceled');
-  assert.strictEqual(res.rotateCount, 2, 'the rotate comes back');
-  assert.strictEqual(res.refunded, true);
+  assert.strictEqual(res.inv.rotate, 2, 'the rotate comes back');
+  assert.deepStrictEqual(res.refunded, { rotate: true, flip: false });
   assert.deepStrictEqual(res.piece, { shapeId: 5, icon: 3 }, 'flags stripped');
 });
 
 test('applyRotation: cancel refund clamps at the cap (refunded flag false)', () => {
-  const piece = { shapeId: 6, icon: 3, rotFree: true, rotOrig: 5 };
-  const res = G.applyRotation(piece, G.ITEM_CAPS.rotate);
+  const piece = { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 };
+  const res = G.applyRotation(piece, invOf({ rotate: G.ITEM_CAPS.rotate }));
   assert.strictEqual(res.kind, 'canceled');
-  assert.strictEqual(res.rotateCount, G.ITEM_CAPS.rotate, 'stays at cap');
-  assert.strictEqual(res.refunded, false, 'nothing actually returned');
+  assert.strictEqual(res.inv.rotate, G.ITEM_CAPS.rotate, 'stays at cap');
+  assert.strictEqual(res.refunded.rotate, false, 'nothing actually returned');
 });
 
 test('applyRotation: cancel preserves a frozen flag on the rebuilt piece', () => {
-  const piece = { shapeId: 6, icon: 3, rotFree: true, rotOrig: 5, frozen: true };
-  const res = G.applyRotation(piece, 0);
+  const piece = { shapeId: 6, icon: 3, rotFree: true, xformOrig: 5, frozen: true };
+  const res = G.applyRotation(piece, invOf({}));
   assert.strictEqual(res.kind, 'canceled');
   assert.strictEqual(res.piece.frozen, true);
   assert.strictEqual(res.piece.rotFree, undefined);
-  assert.strictEqual(res.piece.rotOrig, undefined);
+  assert.strictEqual(res.piece.xformOrig, undefined);
 });
 
-test('applyRotation: legacy piece (rotFree, no rotOrig) never cancels', () => {
+test('applyRotation: legacy piece (rotFree, no anchor) never cancels', () => {
   /* A Line3 spun on an old save: it stays free forever, matching what was paid. */
   let piece = { shapeId: 5, icon: 3, rotFree: true };
   for (let i = 0; i < 4; i++) {
-    const res = G.applyRotation(piece, 1);
-    assert.strictEqual(res.kind, 'free', 'never reaches cancel without rotOrig');
+    const res = G.applyRotation(piece, invOf({ rotate: 1 }));
+    assert.strictEqual(res.kind, 'free', 'never reaches cancel without an anchor');
     piece = res.piece;
   }
   assert.strictEqual(piece.shapeId, 5, 'back to the start shape but still free');
+});
+
+/* ---- Both sessions on one piece: the shared anchor and cancelTransforms ---- */
+
+test('a spin then a mirror share one anchor, and either can cancel both', () => {
+  /* Spin L4 (16) once, then mirror it: the anchor stays the orientation the
+     piece was found in, so both sessions can still be closed. */
+  const spun = G.applyRotation({ shapeId: 16, icon: 1 }, invOf({ rotate: 1, flip: 1 }));
+  assert.strictEqual(spun.piece.xformOrig, 16);
+  const mirrored = G.applyFlip(spun.piece, spun.inv);
+  assert.strictEqual(mirrored.kind, 'charged');
+  assert.strictEqual(mirrored.piece.xformOrig, 16, 'the mirror keeps the original anchor');
+  assert.strictEqual(mirrored.piece.rotFree, true);
+  assert.strictEqual(mirrored.piece.flipFree, true);
+  assert.deepStrictEqual(mirrored.inv, invOf({}), 'both items spent');
+
+  /* Walking it back by hand: the transform that lands on the anchor closes
+     BOTH sessions and returns BOTH items. */
+  let piece = mirrored.piece;
+  let inv = mirrored.inv;
+  let landed = null;
+  const step = (fn) => {
+    if (landed) return;
+    const res = fn(piece, inv);
+    piece = res.piece;
+    inv = res.inv;
+    if (res.kind === 'canceled') landed = res;
+  };
+  step(G.applyFlip);                                  /* undo the mirror */
+  for (let i = 0; i < 4; i++) step(G.applyRotation);  /* spin the rest of the way home */
+  assert.ok(landed, 'the anchor is reachable with both maps');
+  assert.deepStrictEqual(landed.piece, { shapeId: 16, icon: 1 }, 'back to the found orientation');
+  assert.deepStrictEqual(landed.refunded, { rotate: true, flip: true });
+  assert.deepStrictEqual(inv, invOf({ rotate: 1, flip: 1 }), 'both items back in the pocket');
+});
+
+test('cancelTransforms: one tap puts the piece back and returns both items', () => {
+  const piece = { shapeId: 19, icon: 2, rotFree: true, flipFree: true, xformOrig: 16, frozen: true };
+  const res = G.cancelTransforms(piece, invOf({ rotate: 1 }));
+  assert.deepStrictEqual(res.piece, { shapeId: 16, icon: 2, frozen: true },
+    'sessions and anchor stripped, the dip survives');
+  assert.deepStrictEqual(res.inv, invOf({ rotate: 2, flip: 1 }));
+  assert.deepStrictEqual(res.refunded, { rotate: true, flip: true });
+});
+
+test('cancelTransforms: one open session returns only that item', () => {
+  const res = G.cancelTransforms({ shapeId: 6, icon: 3, rotFree: true, xformOrig: 5 }, invOf({}));
+  assert.deepStrictEqual(res.piece, { shapeId: 5, icon: 3 });
+  assert.deepStrictEqual(res.refunded, { rotate: true, flip: false });
+  assert.deepStrictEqual(res.inv, invOf({ rotate: 1 }));
+});
+
+test('cancelTransforms: refunds clamp at the caps', () => {
+  const full = invOf({ rotate: G.ITEM_CAPS.rotate, flip: G.ITEM_CAPS.flip });
+  const res = G.cancelTransforms({ shapeId: 19, icon: 2, rotFree: true, flipFree: true, xformOrig: 16 }, full);
+  assert.deepStrictEqual(res.inv, full, 'a full pocket gains nothing');
+  assert.deepStrictEqual(res.refunded, { rotate: false, flip: false });
+  assert.strictEqual(res.piece.shapeId, 16, 'the piece still goes home');
+});
+
+test('cancelTransforms: null when there is nothing to cancel', () => {
+  assert.strictEqual(G.cancelTransforms(null, invOf({})), null);
+  assert.strictEqual(G.cancelTransforms({ shapeId: 16, icon: 1 }, invOf({})), null, 'no session');
+  assert.strictEqual(G.cancelTransforms({ shapeId: 16, icon: 1, xformOrig: 17 }, invOf({})), null,
+    'an anchor with no session left');
+  assert.strictEqual(G.cancelTransforms({ shapeId: 16, icon: 1, rotFree: true }, invOf({})), null,
+    'a legacy session has no anchor to return to');
+});
+
+test('xformOrbit: spins and mirrors, and it is closed under both', () => {
+  assert.deepStrictEqual([...G.xformOrbit(13)].sort((a, b) => a - b), [13], 'the square is alone');
+  const l4 = G.xformOrbit(16);
+  assert.strictEqual(l4.size, 8, 'L4 reaches four spins of each chirality');
+  assert.ok(l4.has(G.FLIP_MAP[16]) && l4.has(G.ROTATION_MAP[16]));
+  for (const id of l4) {
+    assert.ok(l4.has(G.ROTATION_MAP[id]) && l4.has(G.FLIP_MAP[id]), 'closed under both maps');
+  }
+  /* Line3-H spins to Line3-V and mirrors to itself: an orbit of two. */
+  assert.deepStrictEqual([...G.xformOrbit(5)].sort((a, b) => a - b), [5, 6]);
 });
 
 /* ---- Streak bonus ---- */
@@ -1393,81 +1533,86 @@ test('flipShapeCells matches geometry', () => {
 
 test('applyFlip: mirror-symmetric shape never charges and leaves the piece alone', () => {
   const piece = { shapeId: 5, icon: 3 }; /* Line3-H mirrors to itself */
-  const res = G.applyFlip(piece, 3);
+  const res = G.applyFlip(piece, invOf({ flip: 3 }));
   assert.strictEqual(res.kind, 'symmetric');
-  assert.strictEqual(res.flipCount, 3, 'no item spent');
+  assert.strictEqual(res.inv.flip, 3, 'no item spent');
   assert.strictEqual(res.piece, piece, 'piece unchanged');
 });
 
 test('applyFlip: first mirror charges one and remembers the origin', () => {
   const piece = { shapeId: 16, icon: 3 };
-  const res = G.applyFlip(piece, 2);
+  const res = G.applyFlip(piece, invOf({ flip: 2 }));
   assert.strictEqual(res.kind, 'charged');
-  assert.strictEqual(res.flipCount, 1, 'one flip spent');
-  assert.deepStrictEqual(res.piece, { shapeId: 20, icon: 3, flipFree: true, flipOrig: 16 });
+  assert.strictEqual(res.inv.flip, 1, 'one flip spent');
+  assert.deepStrictEqual(res.piece, { shapeId: 20, icon: 3, flipFree: true, xformOrig: 16 });
 });
 
 test('applyFlip: charging preserves a frozen flag and an open rotate session', () => {
-  const res = G.applyFlip({ shapeId: 16, icon: 3, frozen: true, rotFree: true, rotOrig: 17 }, 1);
+  const res = G.applyFlip({ shapeId: 16, icon: 3, frozen: true, rotFree: true, xformOrig: 17 }, invOf({ flip: 1 }));
   assert.strictEqual(res.kind, 'charged');
   assert.strictEqual(res.piece.frozen, true);
   assert.strictEqual(res.piece.rotFree, true, 'paid free spins survive the mirror');
-  assert.strictEqual(res.piece.rotOrig, undefined, 'the spin cancel anchor is gone: the mirror left its orbit');
+  assert.strictEqual(res.piece.xformOrig, 17, 'the first session owns the anchor; the mirror leaves it be');
 });
 
 test('applyFlip: null when there is no session and no item', () => {
-  assert.strictEqual(G.applyFlip({ shapeId: 16, icon: 3 }, 0), null);
+  assert.strictEqual(G.applyFlip({ shapeId: 16, icon: 3 }, invOf({})), null);
 });
 
 test('applyFlip: flipping back to the origin cancels and refunds', () => {
-  const piece = { shapeId: 20, icon: 3, flipFree: true, flipOrig: 16 };
-  const res = G.applyFlip(piece, 1);
+  const piece = { shapeId: 20, icon: 3, flipFree: true, xformOrig: 16 };
+  const res = G.applyFlip(piece, invOf({ flip: 1 }));
   assert.strictEqual(res.kind, 'canceled');
-  assert.strictEqual(res.flipCount, 2, 'the flip comes back');
-  assert.strictEqual(res.refunded, true);
+  assert.strictEqual(res.inv.flip, 2, 'the flip comes back');
+  assert.deepStrictEqual(res.refunded, { rotate: false, flip: true });
   assert.deepStrictEqual(res.piece, { shapeId: 16, icon: 3 }, 'flags stripped');
 });
 
-test('applyFlip: cancel refund clamps at the cap and keeps the other flags', () => {
-  const piece = { shapeId: 20, icon: 3, flipFree: true, flipOrig: 16, rotFree: true, frozen: true };
-  const res = G.applyFlip(piece, G.ITEM_CAPS.flip);
+test('applyFlip: cancel refund clamps at the cap and closes the other session too', () => {
+  const piece = { shapeId: 20, icon: 3, flipFree: true, xformOrig: 16, rotFree: true, frozen: true };
+  const res = G.applyFlip(piece, invOf({ flip: G.ITEM_CAPS.flip }));
   assert.strictEqual(res.kind, 'canceled');
-  assert.strictEqual(res.flipCount, G.ITEM_CAPS.flip, 'stays at cap');
-  assert.strictEqual(res.refunded, false, 'nothing actually returned');
+  assert.strictEqual(res.inv.flip, G.ITEM_CAPS.flip, 'stays at cap');
+  assert.strictEqual(res.refunded.flip, false, 'no flip actually returned');
+  assert.strictEqual(res.inv.rotate, 1, 'the open rotate session refunds');
   assert.strictEqual(res.piece.frozen, true);
-  assert.strictEqual(res.piece.rotFree, true);
+  assert.strictEqual(res.piece.rotFree, undefined, 'the piece is home, so every session closes');
   assert.strictEqual(res.piece.flipFree, undefined);
-  assert.strictEqual(res.piece.flipOrig, undefined);
+  assert.strictEqual(res.piece.xformOrig, undefined);
 });
 
 test('applyFlip: a session without an anchor mirrors free forever, never cancels', () => {
   let piece = { shapeId: 16, icon: 3, flipFree: true };
   for (let i = 0; i < 4; i++) {
-    const res = G.applyFlip(piece, 0);
-    assert.strictEqual(res.kind, 'free', 'never reaches cancel without flipOrig');
+    const res = G.applyFlip(piece, invOf({}));
+    assert.strictEqual(res.kind, 'free', 'never reaches cancel without an anchor');
     piece = res.piece;
   }
   assert.strictEqual(piece.shapeId, 16, 'back to the start shape but still free');
 });
 
-test('applyRotation: a spin drops the flip cancel anchor but keeps the free mirrors', () => {
-  const charged = G.applyRotation({ shapeId: 20, icon: 1, flipFree: true, flipOrig: 16 }, 1);
+test('applyRotation: a spin keeps the flip session and its shared anchor', () => {
+  const charged = G.applyRotation({ shapeId: 20, icon: 1, flipFree: true, xformOrig: 16 }, invOf({ rotate: 1 }));
   assert.strictEqual(charged.kind, 'charged');
   assert.strictEqual(charged.piece.flipFree, true);
-  assert.strictEqual(charged.piece.flipOrig, undefined);
+  assert.strictEqual(charged.piece.xformOrig, 16, 'the anchor survives the spin');
 
-  const free = G.applyRotation({ shapeId: 20, icon: 1, rotFree: true, flipFree: true, flipOrig: 16 }, 0);
+  const free = G.applyRotation({ shapeId: 20, icon: 1, rotFree: true, flipFree: true, xformOrig: 16 }, invOf({}));
   assert.strictEqual(free.kind, 'free');
   assert.strictEqual(free.piece.flipFree, true);
-  assert.strictEqual(free.piece.flipOrig, undefined);
+  assert.strictEqual(free.piece.xformOrig, 16);
 });
 
-test('applyRotation: cancel keeps the free mirrors riding on the piece', () => {
-  /* L orbit is a 4-cycle, so shape 19 spins back to its origin 16. */
-  const res = G.applyRotation({ shapeId: 19, icon: 3, rotFree: true, rotOrig: 16, flipFree: true }, 0);
+test('applyRotation: a cancel at the anchor closes the mirrors too', () => {
+  /* L orbit is a 4-cycle, so shape 19 spins back to its origin 16. The piece
+     is then exactly as it was found, so the Flip riding on it comes back as
+     well: leaving a paid session open on a pristine piece was the v2.6 hole. */
+  const res = G.applyRotation({ shapeId: 19, icon: 3, rotFree: true, xformOrig: 16, flipFree: true }, invOf({}));
   assert.strictEqual(res.kind, 'canceled');
   assert.strictEqual(res.piece.shapeId, 16);
-  assert.strictEqual(res.piece.flipFree, true);
+  assert.strictEqual(res.piece.flipFree, undefined);
+  assert.deepStrictEqual(res.refunded, { rotate: true, flip: true });
+  assert.deepStrictEqual(res.inv, invOf({ rotate: 1, flip: 1 }));
 });
 
 test('computeEarned: flip every 300 points with its own carry', () => {
@@ -1504,18 +1649,18 @@ test('validateSave: flip session flags accepted, hostile values rejected, symmet
     game: { board: empty.slice(), tray: [piece, null, null], score: 5 },
   });
 
-  const good = mk({ shapeId: 20, icon: 3, flipFree: true, flipOrig: 16 });
-  assert.ok(good.game, 'valid flipOrig accepted');
-  assert.deepStrictEqual(good.game.tray[0], { shapeId: 20, icon: 3, flipFree: true, flipOrig: 16 });
+  const good = mk({ shapeId: 20, icon: 3, flipFree: true, xformOrig: 16 });
+  assert.ok(good.game, 'valid anchor accepted');
+  assert.deepStrictEqual(good.game.tray[0], { shapeId: 20, icon: 3, flipFree: true, xformOrig: 16 });
 
   assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: 'yes' }).game, null, 'non-boolean flipFree rejected');
-  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, flipOrig: '16' }).game, null, 'string flipOrig rejected');
-  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, flipOrig: 99 }).game, null, 'out-of-range flipOrig rejected');
-  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, flipOrig: 17 }).game, null, 'a non-mirror flipOrig rejected');
+  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, xformOrig: '16' }).game, null, 'string anchor rejected');
+  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, xformOrig: 99 }).game, null, 'out-of-range anchor rejected');
+  assert.strictEqual(mk({ shapeId: 20, icon: 3, flipFree: true, xformOrig: 0 }).game, null, 'out-of-orbit anchor rejected');
 
-  const noSession = mk({ shapeId: 20, icon: 3, flipOrig: 16 });
-  assert.ok(noSession.game, 'flipOrig without flipFree keeps the game');
-  assert.strictEqual(noSession.game.tray[0].flipOrig, undefined, 'orphan flipOrig dropped');
+  const noSession = mk({ shapeId: 20, icon: 3, xformOrig: 16 });
+  assert.ok(noSession.game, 'an anchor without a session keeps the game');
+  assert.strictEqual(noSession.game.tray[0].xformOrig, undefined, 'orphan anchor dropped');
 
   const scrub = mk({ shapeId: 5, icon: 2, flipFree: true });
   assert.ok(scrub.game, 'mirror-symmetric flipFree keeps the game');
@@ -1525,10 +1670,10 @@ test('validateSave: flip session flags accepted, hostile values rejected, symmet
      orientation (T4 28 is FLIP-fixed but its orbit holds chiral 30/31).
      The session must survive the round-trip: scrubbing it would delete a
      paid Flip on reload. */
-  const parked = mk({ shapeId: 28, icon: 3, rotFree: true, rotOrig: 31, flipFree: true });
+  const parked = mk({ shapeId: 28, icon: 3, rotFree: true, xformOrig: 31, flipFree: true });
   assert.ok(parked.game, 'parked flip session keeps the game');
   assert.deepStrictEqual(parked.game.tray[0],
-    { shapeId: 28, icon: 3, rotFree: true, rotOrig: 31, flipFree: true },
+    { shapeId: 28, icon: 3, rotFree: true, flipFree: true, xformOrig: 31 },
     'flipFree survives on a flip-fixed shape whose spin orbit is chiral');
 
   const mkProgress = (flipPts) => G.validateSave({

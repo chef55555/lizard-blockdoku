@@ -101,63 +101,95 @@ const FLIP_MAP = (() => {
   });
 })();
 
+/* Every orientation a piece can reach by spinning and mirroring it: the
+   shape's dihedral orbit, itself included. The cancel anchor must live in
+   here, which is what makes a saved anchor checkable. */
+function xformOrbit(shapeId) {
+  const seen = new Set([shapeId]);
+  const queue = [shapeId];
+  while (queue.length) {
+    const id = queue.pop();
+    for (const next of [ROTATION_MAP[id], FLIP_MAP[id]]) {
+      if (!seen.has(next)) { seen.add(next); queue.push(next); }
+    }
+  }
+  return seen;
+}
+
 /* Transforming a tray piece (Rotate and Flip share one mechanism; they
-   differ only in the orientation map and their field names). Pure decision
-   function: given the piece and the item stock, it returns what tapping the
-   arrow does, or null when the tap can do nothing (no session and no item).
-   One item opens a free session (the cfg.free flag) and remembers the
-   pre-transform orientation (cfg.orig); landing back on that start cancels
-   the session and refunds the item. Shapes the map fixes never charge.
-   Legacy pieces (a free flag without a remembered anchor) keep transforming
-   for free but can never cancel: that matches what was already paid, so her
-   live save keeps working.
+   differ only in the orientation map and which item they spend). Pure
+   decision function: given the piece and the whole inventory, it returns
+   what tapping the arrow does, or null when the tap can do nothing (no
+   session and no item). Shapes the map fixes never charge.
 
-   The two sessions coexist on a piece, but each shape-changing transform
-   breaks the OTHER session's cancel anchor: after a rotation the mirror of
-   flipOrig is no longer where the piece stands, and after a flip rotOrig has
-   left the piece's spin orbit entirely (an L spins among Ls, never back to a
-   J). So the transform drops cfg.otherOrig while keeping cfg.otherFree
-   (those free transforms were paid for). Both sessions keep working; only
-   the refunds close. */
-const ROT_SESSION = { map: ROTATION_MAP, free: 'rotFree', orig: 'rotOrig', otherFree: 'flipFree', otherOrig: 'flipOrig', cap: ITEM_CAPS.rotate };
-const FLIP_SESSION = { map: FLIP_MAP, free: 'flipFree', orig: 'flipOrig', otherFree: 'rotFree', otherOrig: 'rotOrig', cap: ITEM_CAPS.flip };
+   One item opens a free session (the cfg.free flag) that runs until the
+   piece is placed. The FIRST session on a piece also stamps xformOrig, the
+   orientation it was found in, and both sessions then share that one anchor:
+   landing back on it puts the piece exactly where it started, so every open
+   session closes and every item spent on it comes back. A single anchor is
+   what lets a piece that was both spun AND mirrored be made whole again;
+   per-session anchors could not survive the other transform (after a flip,
+   a rotate anchor has left the piece's spin orbit entirely).
 
-function applyTransform(piece, count, cfg) {
+   Legacy pieces (a free flag without an anchor, from a pre-v2.7 save) keep
+   transforming for free but can never cancel: that matches what was already
+   paid, so a live save keeps working. */
+const ROT_SESSION = { map: ROTATION_MAP, free: 'rotFree', key: 'rotate' };
+const FLIP_SESSION = { map: FLIP_MAP, free: 'flipFree', key: 'flip' };
+const SESSIONS = [ROT_SESSION, FLIP_SESSION];
+const NO_REFUND = { rotate: false, flip: false };
+
+/* Close every open session on a piece: strip the session flags and the
+   shared anchor, and hand each item back (clamped at its cap, so a full
+   pocket reports refunded false rather than inventing a fourth). */
+function closeSessions(piece, inv) {
+  const next = { ...piece };
+  const nextInv = { ...inv };
+  const refunded = { rotate: false, flip: false };
+  for (const s of SESSIONS) {
+    if (!next[s.free]) continue;
+    delete next[s.free];
+    const have = nextInv[s.key] || 0;
+    if (have < ITEM_CAPS[s.key]) { nextInv[s.key] = have + 1; refunded[s.key] = true; }
+  }
+  delete next.xformOrig;
+  return { piece: next, inv: nextInv, refunded };
+}
+
+function applyTransform(piece, inv, cfg) {
   const next = cfg.map[piece.shapeId];
   /* A shape that maps to itself has no distinct orientation: visual only. */
   if (next === piece.shapeId) {
-    return { kind: 'symmetric', count, piece };
+    return { kind: 'symmetric', piece, inv, refunded: NO_REFUND };
   }
   if (piece[cfg.free]) {
-    /* Landing back on the remembered start cancels the session for a refund. */
-    if (piece[cfg.orig] !== undefined && next === piece[cfg.orig]) {
-      const rebuilt = { shapeId: next, icon: piece.icon };
-      if (piece.frozen) rebuilt.frozen = true;
-      if (piece[cfg.otherFree]) rebuilt[cfg.otherFree] = true;
-      const refunded = count < cfg.cap;
-      return { kind: 'canceled', count: Math.min(cfg.cap, count + 1), piece: rebuilt, refunded };
+    /* Landing back on the remembered start cancels everything for a refund. */
+    if (piece.xformOrig !== undefined && next === piece.xformOrig) {
+      return { kind: 'canceled', ...closeSessions({ ...piece, shapeId: next }, inv) };
     }
-    /* A plain mid-session move: keep this session's flags as they are. */
-    const moved = { ...piece, shapeId: next };
-    delete moved[cfg.otherOrig];
-    return { kind: 'free', count, piece: moved };
+    /* A plain mid-session move: every flag rides along unchanged. */
+    return { kind: 'free', piece: { ...piece, shapeId: next }, inv, refunded: NO_REFUND };
   }
   /* The first transform of this piece needs the item in stock. */
-  if (count <= 0) return null;
-  const charged = { shapeId: next, icon: piece.icon, [cfg.free]: true, [cfg.orig]: piece.shapeId };
-  if (piece.frozen) charged.frozen = true;
-  if (piece[cfg.otherFree]) charged[cfg.otherFree] = true;
-  return { kind: 'charged', count: count - 1, piece: charged };
+  if ((inv[cfg.key] || 0) <= 0) return null;
+  const charged = { ...piece, shapeId: next, [cfg.free]: true };
+  if (charged.xformOrig === undefined) charged.xformOrig = piece.shapeId;
+  return { kind: 'charged', piece: charged, inv: { ...inv, [cfg.key]: inv[cfg.key] - 1 }, refunded: NO_REFUND };
 }
 
-/* Public wrappers keep the historic result field names. */
-function renameCount(res, key) {
-  if (!res) return null;
-  const { count, ...rest } = res;
-  return { ...rest, [key]: count };
+const applyRotation = (piece, inv) => applyTransform(piece, inv, ROT_SESSION);
+const applyFlip = (piece, inv) => applyTransform(piece, inv, FLIP_SESSION);
+
+/* Cancel on demand (the per-slot undo badge): put the piece back exactly as
+   it was found and return every item riding on it. The way out for a piece
+   that was both spun and mirrored, where walking back by hand would take a
+   long string of taps. Returns null when there is nothing to cancel: no open
+   session, or a legacy session with no anchor to return to. */
+function cancelTransforms(piece, inv) {
+  if (!piece || piece.xformOrig === undefined) return null;
+  if (!piece.rotFree && !piece.flipFree) return null;
+  return closeSessions({ ...piece, shapeId: piece.xformOrig }, inv);
 }
-const applyRotation = (piece, rotateCount) => renameCount(applyTransform(piece, rotateCount, ROT_SESSION), 'rotateCount');
-const applyFlip = (piece, flipCount) => renameCount(applyTransform(piece, flipCount, FLIP_SESSION), 'flipCount');
 
 /* Reroll: swap a tray piece for a fresh one of a DIFFERENT shape (icon from the
    same pool). The guard avoids handing back the identical shape; if the rng is
@@ -223,4 +255,4 @@ function freezeOutcome(dipped, freezeHold, union, frozen) {
   return { didFreeze, frozeNothingNew, freezeRefund: dipped && !didFreeze };
 }
 
-export { ITEM_KEYS, ITEM_CAPS, zeroInv, fillInv, SCORE_LOG_MAX, STREAK_LOG_MAX, computeEarned, grantItems, rotateShapeCells, flipShapeCells, shapeKeyOf, ROTATION_MAP, FLIP_MAP, applyRotation, applyFlip, rerollPiece, applyReroll, applyUndip, freezeOutcome };
+export { ITEM_KEYS, ITEM_CAPS, zeroInv, fillInv, SCORE_LOG_MAX, STREAK_LOG_MAX, computeEarned, grantItems, rotateShapeCells, flipShapeCells, shapeKeyOf, ROTATION_MAP, FLIP_MAP, xformOrbit, applyRotation, applyFlip, cancelTransforms, rerollPiece, applyReroll, applyUndip, freezeOutcome };

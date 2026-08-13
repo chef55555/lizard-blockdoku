@@ -34,12 +34,15 @@
     <header>
       <h1 id="title"><span class="mascot">&#x1F98E;</span> Lizard Block Mania</h1>
       <p id="dedication">made with &#x1F49C; for my Lizard</p>
+      <!-- The crown sits up here so the score row can carry the difficulty
+           pill; it is still the door to the leaderboard. -->
+      <div class="pill best-pill"><span class="crown">&#x1F451;</span> <span id="bestVal">0</span></div>
     </header>
 
     <div id="scoreRow">
       <div class="pill score-pill"><span id="scoreVal">0</span></div>
       <div class="pill streak-pill" id="streakPill"></div>
-      <div class="pill best-pill"><span class="crown">&#x1F451;</span> <span id="bestVal">0</span></div>
+      <div class="pill diff-pill" id="diffPill"></div>
       <button id="muteBtn" type="button" aria-label="Mute sounds">&#x1F50A;</button>
       <button id="restartBtn" type="button" aria-label="Start over">&#x21BB;</button>
       <button id="settingsBtn" type="button" aria-label="Settings">&#x2699;&#xFE0F;</button>
@@ -187,6 +190,23 @@
       <button id="resetData" type="button" class="btn-ghost btn-danger">Reset all data</button>
       <p class="version-line"><span id="versionLine"></span> &#xB7; <button id="whatsNewBtn" type="button" class="link-btn">What&#x2019;s new</button></p>
       <button id="settingsDone" type="button" class="btn-main">Done</button>
+    </div>
+  </div>
+
+  <!-- Difficulty picker behind the score-row pill. Sits after #settings so it
+       paints on top of it, and steps aside (like Settings) when the shared
+       start-over confirm has to come up. -->
+  <div id="diffPicker" class="overlay" hidden>
+    <div class="card">
+      <h2>Difficulty</h2>
+      <p class="sweet-line">Each level keeps its own high score and leaderboard</p>
+      <div class="seg seg-col" id="diffPickerSeg" role="group" aria-label="Difficulty">
+        <button type="button" data-difficulty-choice="easy" aria-pressed="true">&#x1F331; Easy</button>
+        <button type="button" data-difficulty-choice="normal" aria-pressed="false">&#x1F338; Normal</button>
+        <button type="button" data-difficulty-choice="hard" aria-pressed="false">&#x1F336;&#xFE0F; Hard</button>
+      </div>
+      <p class="ex-note">Switching starts a new game</p>
+      <button id="diffPickerClose" type="button" class="btn-main">Close</button>
     </div>
   </div>
 

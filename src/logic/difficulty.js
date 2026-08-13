@@ -34,6 +34,14 @@ const DIFFICULTY = {
   hard: { weightMul: biasArray(0.4, 2.2), mercy: 4, starter: 0, itemRate: 0.5, rescues: false },
 };
 
+/* Display name and glyph per tier. The ids are what saves and the leaderboard
+   store; these are only what the pickers and the difficulty pill show. */
+const DIFFICULTY_LABELS = {
+  easy: { name: 'Easy', glyph: '\u{1F331}' },   /* seedling */
+  normal: { name: 'Normal', glyph: '\u{1F338}' }, /* blossom */
+  hard: { name: 'Hard', glyph: '\u{1F336}\u{FE0F}' }, /* hot pepper */
+};
+
 let active = 'easy';
 
 function setActiveDifficulty(id) { if (DIFFICULTY[id]) active = id; }
@@ -47,6 +55,6 @@ function itemRateMul() { return cfg().itemRate; }
 function rescuesEnabled() { return cfg().rescues; }
 
 export {
-  DIFFICULTY, DIFFICULTY_IDS, setActiveDifficulty, currentDifficulty,
+  DIFFICULTY, DIFFICULTY_IDS, DIFFICULTY_LABELS, setActiveDifficulty, currentDifficulty,
   difficultyWeightMul, mercyAttempts, starterCount, itemRateMul, rescuesEnabled,
 };
